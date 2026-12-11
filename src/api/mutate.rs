@@ -655,7 +655,7 @@ pub fn build_mutate_with_diff(
                 None => continue,
             };
             mutate_ops.push(json!({
-                "customerAssetOperation": { "create": customer_asset_create(a, rn, &asset_rn) }
+                "customerAssetOperation": { "create": customer_asset_create(a, &asset_rn) }
             }));
             operations.push(PlanOperation { address: a.id.clone(), kind: "customer_asset" });
         } else if let Some(fields) = update_set.get(&a.id) {
@@ -1740,9 +1740,10 @@ fn call_asset_create(a: &JsonCallAsset, resource_name: &str, action_rn: Option<&
     Value::Object(m)
 }
 
-fn customer_asset_create(a: &JsonCustomerAsset, resource_name: &str, asset_rn: &str) -> Value {
+// No resourceName, for the same reason as `campaign_asset_create`: the id is
+// the composite asset_id~field_type, and a bare temp id is BAD_RESOURCE_ID.
+fn customer_asset_create(a: &JsonCustomerAsset, asset_rn: &str) -> Value {
     let mut m = Map::new();
-    m.insert("resourceName".into(), Value::String(resource_name.to_string()));
     m.insert("asset".into(), Value::String(asset_rn.to_string()));
     m.insert("fieldType".into(), Value::String(a.field_type.clone()));
     if let Some(s) = &a.status {
@@ -5545,6 +5546,46 @@ mod tests {
             "the link must reference the new asset's temp resource name"
         );
         assert_eq!(link["fieldType"].as_str().unwrap(), "SITELINK");
+    }
+
+    #[test]
+    fn customer_asset_link_to_a_new_asset_is_created_without_a_resource_name() {
+        let declared: ExportInput = serde_json::from_value(json!({
+            "customer_id": "100",
+            "sitelink_assets": [{
+                "id": "m.pricing",
+                "link_text": "Pricing",
+                "final_urls": ["https://example.com/pricing/"]
+            }],
+            "customer_assets": [{
+                "id": "m.pricing_link",
+                "asset": "m.pricing",
+                "field_type": "SITELINK",
+                "status": "ENABLED"
+            }]
+        }))
+        .expect("valid ExportInput");
+        let live: ExportInput =
+            serde_json::from_value(json!({ "customer_id": "100" })).expect("valid live");
+
+        let report = crate::api::diff::diff(&declared, &live);
+        let Ok(plan) = build_mutate_with_diff(&declared, &report, true) else {
+            panic!("plan should build");
+        };
+        let ops = plan.body["mutateOperations"].as_array().unwrap();
+
+        let asset_rn = ops
+            .iter()
+            .find_map(|o| o.get("assetOperation")?.get("create")?.get("resourceName")?.as_str())
+            .expect("an asset create op");
+        let link = ops
+            .iter()
+            .find_map(|o| o.get("customerAssetOperation")?.get("create"))
+            .expect("a customer asset create op");
+        assert_eq!(
+            link,
+            &json!({ "asset": asset_rn, "fieldType": "SITELINK", "status": "ENABLED" })
+        );
     }
 
     #[test]
