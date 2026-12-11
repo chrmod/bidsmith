@@ -400,7 +400,7 @@ pub fn execute(
     // rejects every unrelated one with it. Those are knowable from the live
     // state alone, so the plan stops here and nothing is sent (issue #116).
     if !report.blockers.is_empty() {
-        display_offline_diff(
+        let _ = display_offline_diff(
             prepared,
             validate_only,
             show_unchanged,
